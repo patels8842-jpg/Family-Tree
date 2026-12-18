@@ -1,0 +1,51 @@
+name: Supabase keep-awake
+
+# Pings the Family Tree database twice a day so the free Supabase project
+# never goes 7 days without activity and gets auto-paused. Runs on GitHub's
+# own computers, so it works even if the house PC is off, asleep, or gone.
+#
+# Also writes one line to keepalive-log.txt and commits it. Two reasons:
+# 1) proof it actually ran, same as the old local keepalive.log.
+# 2) GitHub itself turns OFF a scheduled workflow if a repo gets no commits
+#    for 60 days -- this tiny daily commit keeps that from ever happening.
+
+on:
+  schedule:
+    - cron: "5 13 * * *"   # ~8-9am US Eastern (UTC-4/-5), once
+    - cron: "5 1 * * *"    # ~8-9pm US Eastern, again -- Supabase's own docs
+                           # ask for "a few requests each day", not just one
+  workflow_dispatch: {}     # lets us run it by hand to test
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ping the database
+        id: ping
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://dawznfhpekxkmavhhysp.supabase.co/rest/v1/people?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          echo "http_code=$code" >> "$GITHUB_OUTPUT"
+          echo "Supabase answered with HTTP $code"
+        env:
+          # This is the site's public anon key -- the same one already sitting
+          # in plain sight inside assets/app.js. Not a secret, safe in a public file.
+          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRhd3puZmhwZWt4a21hdmhoeXNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM5ODUxMzgsImV4cCI6MjA5OTU2MTEzOH0.zri14vTDwzXWflIWPu_zPCSj10BFoQ0TpAoTI8EiipA
+
+      - name: Record it and commit
+        run: |
+          mkdir -p .github/keepalive
+          echo "$(date -u +'%Y-%m-%d %H:%M:%S UTC')  HTTP ${{ steps.ping.outputs.http_code }}" >> .github/keepalive/keepalive-log.txt
+          tail -n 365 .github/keepalive/keepalive-log.txt > .github/keepalive/keepalive-log.tmp && mv .github/keepalive/keepalive-log.tmp .github/keepalive/keepalive-log.txt
+          git config user.name "keepalive-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add .github/keepalive/keepalive-log.txt
+          git commit -m "keepalive: daily Supabase ping" || echo "nothing to commit"
+          git push
